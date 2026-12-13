@@ -1,0 +1,65 @@
+# 1. Установка зависимостей (если есть sudo)
+sudo apt update && sudo apt install -y build-essential cmake libboost-all-dev llvm-18-dev libfmt-dev libnuma-dev
+
+# 2. Клонирование и сборка Galois
+cd ~
+git clone -b release-5.0 https://github.com/IntelligentSoftwareSystems/Galois.git
+cd Galois
+mkdir -p build && cd build
+cmake -DCMAKE_BUILD_TYPE=Release ..
+make bfs -j$(nproc)
+make bc-level -j$(nproc)
+make graph-convert -j$(nproc)
+
+# 3. Подготовка папки для графов
+mkdir -p ~/Galois/matrices && cd ~/Galois/matrices
+
+# 4. Распаковка и конвертация реальных графов (пример для coPapersCiteseer)
+tar -zxvf coPapersCiteseer.tar.gz
+~/Galois/build/tools/graph-convert/graph-convert --mtx2gr --edgeType=uint32 coPapersCiteseer/coPapersCiteseer.mtx coPapersCiteseer.gr
+
+# 5. Клонирование Ligra и генерация синтетических графов
+cd ~
+git clone https://github.com/jshun/ligra.git
+cd ligra/utils && make
+cd ~/Galois/matrices
+~/ligra/utils/rMatGraph 100000 rmat_100k
+~/ligra/utils/rMatGraph 200000 rmat_200k
+~/ligra/utils/rMatGraph 500000 rmat_500k
+~/ligra/utils/rMatGraph 1000000 rmat_1M
+~/ligra/utils/rMatGraph 2000000 rmat_2M
+
+# 6. Конвертация синтетических графов в .gr
+for g in rmat_100k rmat_200k rmat_500k rmat_1M rmat_2M; do
+    ~/Galois/build/tools/graph-convert/graph-convert -edgelist2gr -edgeType=void $g $g.gr
+done
+
+# 7. Запуск экспериментов BFS (пример для coPapersCiteseer и 4 потоков)
+cd ~/Galois/build/lonestar/bfs
+srun -n 1 -c 4 ./bfs ~/Galois/matrices/coPapersCiteseer.gr -exec PARALLEL -algo SyncTile -t 4 -startNode 13464
+
+# 8. Запуск экспериментов BC (пример для coPapersCiteseer и 4 потоков)
+cd ~/Galois/build/lonestar/betweennesscentrality
+srun -n 1 -c 4 ./bc-level ~/Galois/matrices/coPapersCiteseer.gr -numOfSources 1000 -t 4
+
+
+
+
+
+
+# 1. Загрузить окружение (как в вашей инструкции)
+module load gcc-9.5.0
+. /common/intel_oneapi/setvars.sh
+conda activate /common/home/group/slasolver/soft/Galois/galois_env
+export LD_LIBRARY_PATH=/common/home/group/slasolver/soft/Galois/galois_env/lib:$LD_LIBRARY_PATH
+
+# 2. Перейти в директорию с исполняемым файлом
+cd /common/home/group/slasolver/soft/Galois/build2/lonestar/analytics/cpu/betweennesscentrality
+
+# 3. Запустить через srun: 1 узел, 1 процесс, 8 ядер, раздел gpu, лимит 10 минут
+srun -N 1 -n 1 -c 8 -p gpu -t 10 ./bc-level \
+  /common/home/group/slasolver/matrices/coPapersCiteseer.gr \
+  -numOfSources 10000 -t 8
+
+
+
